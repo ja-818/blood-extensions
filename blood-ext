@@ -1,0 +1,17 @@
+#!/bin/sh
+# Builds the tool the first time, or when it changed, then runs it where you are.
+set -eu
+me=$0
+while [ -L "$me" ]; do
+  to=$(readlink "$me")
+  case $to in /*) me=$to ;; *) me=$(dirname "$me")/$to ;; esac
+done
+home=$(cd "$(dirname "$me")" && pwd)
+case ${1:-} in install | remove) BLOOD_EXT_HOME="$home" exec sh "$home/install.sh" "$@" ;; esac
+tool="$home/.build/blood-ext"
+if [ ! -x "$tool" ] || [ -n "$(find "$home/tool" -newer "$tool" -name '*.blood')" ]; then
+  echo "Getting blood-ext ready, once..." >&2
+  mkdir -p "$home/.build"
+  (cd "$home" && "${BLOOD:-blood}" build tool.main -o "$tool" >&2)
+fi
+BLOOD_EXT_HOME="$home" exec "$tool" "$@"

@@ -1,0 +1,6 @@
+{
+  "name": "Sample",
+  "version": "0.1.0",
+  "description": "Uses everything the library has.",
+  "matches": ["https://example.com/*"]
+}

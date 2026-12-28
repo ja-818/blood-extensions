@@ -1,0 +1,8 @@
+/// `blood-ext`: starts an extension, shows it live while you build it, and packs it for the store.
+Package {
+    name: "tool"
+    entry: "tool.main"
+    deps: [Dep { name: "zip", source: .Blood, caps: [] }]
+    caps: [.Fs, .Stdio, .Env, .Process, .Clock]
+    test_caps: []
+}

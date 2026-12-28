@@ -1,0 +1,71 @@
+namespace tool
+
+priv fn sample() -> About {
+    About { name: "A \"b\"", version: "0.1.0", description: "d", matches: ["https://a.b/item*", "https://a.b/news*", "*://*.c.d/x/y"] }
+}
+
+test "the manifest carries what Chrome needs, and no more" {
+    let m = manifest(sample(), false, .Final)?
+    assert m.contains("wasm-unsafe-eval")
+    assert m.contains("A \\\"b\\\"")
+    assert m.contains("https://a.b/item*")
+    assert !m.contains("storage")
+    assert !m.contains("live.js")
+    assert manifest(sample(), true, .Live)?.contains("live.js")
+    assert manifest(sample(), true, .Live)?.contains("storage")
+}
+
+test "resources are opened to whole sites, once each" {
+    assert hosts(sample().matches) == ["https://a.b/*", "*://*.c.d/*"]
+}
+
+test "a pattern gives a page to open" {
+    assert example_of("https://a.b/*") == "https://a.b/"
+    assert example_of("*://*.c.d/x*") == "https://c.d/x"
+}
+
+test "names Blood would refuse are refused first" {
+    assert good_name("my_ext2")
+    assert !good_name("")
+    assert !good_name("2ext")
+    assert !good_name("my-ext")
+    assert !good_name("../x")
+    assert !good_name("ext")
+}
+
+test "reads a package's name" {
+    assert package_name("/// Hi.\nPackage {\n    name: \"mine\"\n    deps: [Dep { name: \"ext\" }]\n}") == "mine"
+    assert package_name("") == ""
+}
+
+test "versions the store takes" {
+    assert good_version("0.1.0")
+    assert good_version("1")
+    assert !good_version("0.0")
+    assert !good_version("1.0.0-beta")
+    assert !good_version("1.02")
+    assert !good_version("1.2.3.4.5")
+    assert !good_version("70000")
+    assert !good_version("")
+}
+
+test "says what the store would refuse" {
+    assert problems(sample(), .Some((128u64, 128u64))).len() == 0u64
+    assert problems(sample(), .Some((64u64, 64u64))).len() == 1u64
+    assert problems(About { name: "", version: "x", description: "", matches: [] }, .None).len() == 5u64
+}
+
+test "reads a picture's size" {
+    let png: Vec<u8> = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 5, 0, 0, 0, 3, 32]
+    assert png_size(png) is .Some((1280u64, 800u64))
+    assert png_size([1, 2, 3]) is .None
+}
+
+test "the store's answers match what the extension does" {
+    let quiet = answers(sample(), false, 0u64, "Long text")
+    assert quiet.contains("It keeps nothing after you close the tab.")
+    assert !quiet.contains("`storage`")
+    assert quiet.contains("none yet")
+    assert quiet.contains("on a.b, c.d")
+    assert answers(sample(), true, 2u64, "Long text").contains("in your own browser")
+}

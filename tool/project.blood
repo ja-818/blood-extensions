@@ -1,0 +1,126 @@
+/// Finds an extension and builds it into the folder Chrome loads.
+namespace tool
+
+/// What an extension says about itself, in `extension.json`.
+@derive(std.Json)
+pub struct About {
+    pub name: str
+    pub version: str
+    pub description: str
+    pub matches: Vec<str>
+}
+
+pub struct Project {
+    /// The extension's own folder, and the workspace it's in, which has `ext/` next to it.
+    pub dir: str
+    pub root: str
+    pub package: str
+    pub about: About
+}
+
+/// There is no extension in `place`.
+pub struct NoProject { pub place: str }
+
+/// `Live` builds refresh themselves, for `run`. `Final` ones are for using and publishing.
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    Live
+    Final
+}
+
+/// Blood's code, and what the library adds to run it in a page.
+pub const PARTS: str = "engine.html engine.js page.js hide.css blood-dom.js"
+
+pub fn open_project(place: str) -> Project needs { std.sys.Fs } fails { NoProject, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let at = std.sys.Fs.resolve(place) catch { std.sys.IoError { .. } => { fail NoProject { place: place.clone() } } }
+    let dir = if std.sys.Fs.exists("$at/extension.json")? { at.clone() } else { "$at/app" }
+    if !std.sys.Fs.exists("$dir/extension.json")? { fail NoProject { place: at } }
+    let root = dir.clone()
+    while !std.sys.Fs.exists("$root/workspace.blood")? {
+        root = std.path.parent(root) catch { NotFound => { fail NoProject { place: at } } }
+        if root == "/" { fail NoProject { place: at } }
+    }
+    Project {
+        about: std.json.decode(std.sys.Fs.read_text("$dir/extension.json")?)?,
+        package: package_name(std.sys.Fs.read_text("$dir/package.blood")?),
+        dir: move dir,
+        root: move root,
+    }
+}
+
+/// The first `name: "..."` of a `package.blood`, which is the package's own.
+pub fn package_name(manifest: str) -> str {
+    let at = std.text.find(manifest, "name: \"") catch { NotFound => { return "" } }
+    let from = at + 7u64
+    let to = std.text.find_from(manifest, "\"", from) catch { NotFound => manifest.len() }
+    manifest[from..to].clone()
+}
+
+/// Chrome's manifest, so nobody has to know the parts that matter. `saves` asks for the permission
+/// to remember settings, which the store wants to see only when it's used.
+pub fn manifest(about: About, saves: bool, kind: Kind) -> str fails { std.json.Bad } {
+    let matches = std.json.encode(about.matches)
+    let live = kind == .Live
+    let scripts = if live { "[\"page.js\", \"live.js\"]" } else { "[\"page.js\"]" }
+    let files = if live { "[\"engine.html\", \"blood-dom.js\", \"style.css\", \"stamp\"]" } else { "[\"engine.html\", \"blood-dom.js\", \"style.css\"]" }
+    std.json.format_pretty("""
+        {
+          "manifest_version": 3,
+          "name": ${std.json.encode(about.name)},
+          "version": ${std.json.encode(about.version)},
+          "description": ${std.json.encode(about.description)},
+          "icons": { "128": "icon.png" },
+          "permissions": ${if saves { "[\"storage\"]" } else { "[]" }},
+          "content_scripts": [{ "matches": $matches, "css": ["hide.css"], "js": $scripts, "run_at": "document_start" }],
+          "content_security_policy": { "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" },
+          "web_accessible_resources": [{ "resources": $files, "matches": ${std.json.encode(hosts(about.matches))} }]
+        }
+        """)?
+}
+
+/// Chrome only takes whole sites in `web_accessible_resources`: `https://a.b/x*` becomes `https://a.b/*`.
+pub fn hosts(matches: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in 0..matches.len() {
+        let scheme = std.text.find(matches[k], "://") catch { NotFound => { out.push(matches[k].clone()); continue } }
+        let slash = std.text.find_from(matches[k], "/", scheme + 3u64) catch { NotFound => matches[k].len() }
+        let host = "${matches[k][0u64..slash]}/*"
+        if !out.contains(host) { out.push(host) }
+    }
+    out
+}
+
+pub fn copy(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(to, std.sys.Fs.read(from)?)?
+}
+
+/// Whether the extension remembers anything between visits.
+pub fn saves(project: Project) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let files = std.sys.Fs.list(project.dir)?
+    for k in 0..files.len() {
+        if !files[k].name.ends_with(".blood") { continue }
+        if std.sys.Fs.read_text("${project.dir}/${files[k].name}")?.contains("storage_set") { return true }
+    }
+    false
+}
+
+/// Makes `dist/`.
+pub fn build(project: Project, kind: Kind) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let out = "${project.dir}/dist"
+    std.sys.Fs.make_dir_all(out)?
+    if !std.sys.Fs.exists("${project.root}/package.lock")? && !blood(project.root, ["pkg", "lock"]) { return false }
+    if !blood(project.root, ["build", "${project.package}.root", "-o", "$out/app.wasm", "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "--opt", "z"]) { return false }
+    let parts = PARTS.split(" ")
+    for k in 0..parts.len() { copy("${project.root}/ext/js/${parts[k]}", "$out/${parts[k]}")? }
+    copy("${project.dir}/style.css", "$out/style.css")?
+    copy("${project.dir}/icon.png", "$out/icon.png")?
+    if kind == .Live {
+        copy("${project.root}/ext/js/live.js", "$out/live.js")?
+    } else {
+        for extra in ["live.js", "stamp"] {
+            if std.sys.Fs.exists("$out/$extra")? { std.sys.Fs.remove("$out/$extra")? }
+        }
+    }
+    std.sys.write_text("$out/manifest.json", manifest(project.about, saves(project)?, kind)?)?
+    true
+}

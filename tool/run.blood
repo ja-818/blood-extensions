@@ -1,0 +1,83 @@
+/// `blood-ext run`: the extension open in a browser, rebuilt and refreshed whenever a file changes.
+namespace tool
+
+/// Chromium opens an extension by itself. Google's own Chrome stopped allowing that in 2025.
+priv const CHROMIUMS: str = "chromium chromium-browser"
+
+pub fn say_how_to_load(project: Project) needs { std.sys.Stdio } {
+    say("\nTo use it in your own Chrome, once:")
+    say("  1. Open chrome://extensions and turn on Developer mode, at the top right.")
+    say("  2. Click Load unpacked and pick ${project.dir}/dist")
+}
+
+/// Something to open for a match pattern: `https://a.b/x*` is `https://a.b/x`.
+pub fn example_of(pattern: str) -> str {
+    let plain = pattern.replace("*://", "https://").replace("://*.", "://")
+    plain.replace("*", "")
+}
+
+priv fn open_browser(project: Project) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let chosen = std.sys.Env.var("CHROME") ?? ""
+    let names: Vec<str> = if chosen.is_empty() { CHROMIUMS.split(" ") } else { [chosen] }
+    for k in 0..names.len() {
+        let program = if names[k].contains("/") { names[k].clone() } else { std.sys.which(names[k], .AllowScripts) ?? "" }
+        if program.is_empty() { continue }
+        let cmd = std.sys.command("/bin/sh")
+        // The shell leaves it open in the background and comes straight back.
+        for a in ["-c", "\"$@\" >/dev/null 2>&1 &", "sh", program, "--user-data-dir=${project.root}/.browser", "--no-first-run",
+            "--load-extension=${project.dir}/dist", "--disable-extensions-except=${project.dir}/dist",
+            "--disable-features=DisableLoadExtensionCommandLineSwitch", example_of(project.about.matches[0])] {
+            std.sys.arg(mut cmd, a)
+        }
+        let opened = try { let _ = std.sys.Process.run(cmd)?; true } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => false }
+        if opened { return true }
+    }
+    false
+}
+
+/// A number that changes when any file of the extension or the library does.
+priv fn last_change(project: Project) -> i64 needs { std.sys.Fs } {
+    let newest: i64 = 0i64
+    let count: i64 = 0i64
+    for dir in [project.dir.clone(), "${project.root}/ext", "${project.root}/ext/js"] {
+        let files = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => [] }
+        for k in 0..files.len() {
+            if !(files[k].kind is .File) { continue }
+            // A file can go between listing and looking, as editors do when they save.
+            let when = try { std.sys.Fs.stat("$dir/${files[k].name}")?.modified.ns } catch { std.sys.IoError { .. } => 0i64 }
+            newest = std.num.max(newest, when)
+            count += 1i64
+        }
+    }
+    newest + count
+}
+
+pub fn run(move project: Project) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let seen = last_change(project)
+    let count: u64 = 1u64
+    std.sys.Fs.make_dir_all("${project.dir}/dist")?
+    std.sys.write_text("${project.dir}/dist/stamp", "$count")?
+    if !build(project, .Live)? { return false }
+    if open_browser(project) {
+        say("${project.about.name} is open in Chromium.")
+    }
+    say_how_to_load(project)
+    say("\nSave a file and the page refreshes. Stop with Ctrl-C.")
+    loop {
+        std.time.sleep(std.time.millis(300i64))
+        let now = last_change(project)
+        if now == seen { continue }
+        seen = now
+        let before = std.json.encode(project.about)
+        let next = open_project(project.dir) catch {
+            // Halfway through being saved, or with a mistake in it.
+            NoProject { .. } | std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => { say("Couldn't read extension.json. It needs name, version, description and matches."); continue }
+        }
+        project = move next
+        if !build(project, .Live)? { say("Still showing the last one that worked."); continue }
+        count += 1u64
+        std.sys.write_text("${project.dir}/dist/stamp", "$count")?
+        say("Refreshed.")
+        if std.json.encode(project.about) != before { say("extension.json changed. Click the round arrow on the extension in chrome://extensions too.") }
+    }
+}

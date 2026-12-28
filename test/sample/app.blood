@@ -1,0 +1,77 @@
+/// Uses everything the library has, so the browser tests can check it.
+namespace sample
+
+pub struct State {
+    pub page: ext.Page
+    pub heading: str
+    pub parts: Vec<u64>
+    pub folded: bool
+    pub dark: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    Fold
+    Like
+    Send
+    Next
+    Theme
+    Original
+}
+
+pub fn start(move page: ext.Page) -> Option<State> {
+    let heading = page.doc.text_of(ext.ROOT, "h1")
+    if heading.is_empty() { return .None }
+    let theme = page.saved("theme")
+    .Some(State {
+        heading: move heading,
+        parts: page.doc.all(ext.ROOT, ".part"),
+        folded: false,
+        dark: if theme.is_empty() { page.dark } else { theme == "dark" },
+        page: move page,
+    })
+}
+
+pub fn on(mut s: State, move msg: Msg, _ev: web.Event, mut cmds: web.Cmds<Msg>) {
+    match msg {
+        .Fold => s.folded = !s.folded,
+        .Like => ext.click(mut cmds, "[id='1_like']"),
+        .Send => ext.submit(mut cmds, "form", "text", "Two lines & a sign\nwith = in it"),
+        .Next => ext.scroll_next(mut cmds, ".part"),
+        .Theme => {
+            s.dark = !s.dark
+            cmds.storage_set("theme", if s.dark { "dark" } else { "light" })
+        }
+        .Original => ext.show_original(mut cmds),
+    }
+}
+
+priv fn button(id: str, msg: Msg, mut v: web.View<Msg>) {
+    v.button { v =>
+        v.id(id)
+        v.on_click(msg)
+        v.text(id)
+    }
+}
+
+pub fn draw(s: State, mut v: web.View<Msg>) {
+    v.div { v =>
+        v.class(if s.dark { "page dark" } else { "page" })
+        v.h1 { v => v.text(s.heading) }
+        button("fold", .Fold, mut v)
+        button("like", .Like, mut v)
+        button("send", .Send, mut v)
+        button("next", .Next, mut v)
+        button("theme", .Theme, mut v)
+        button("original", .Original, mut v)
+        if !s.folded {
+            for k in 0..s.parts.len() {
+                v.div { v =>
+                    v.class("part")
+                    v.id("p$k")
+                    s.page.doc.draw_inside(s.parts[k], mut v)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,132 @@
+/// `blood-ext pack`: everything the Chrome Web Store asks for, checked and written down.
+namespace tool
+
+/// The width and height of a PNG, or `None` when it isn't one.
+pub fn png_size(bytes: [u8]) -> Option<(u64, u64)> {
+    if bytes.len() < 24u64 || bytes[1] != 'P' || bytes[2] != 'N' || bytes[3] != 'G' { return .None }
+    let wide: u64 = 0u64
+    let high: u64 = 0u64
+    for k in 0..4 {
+        wide = wide * 256u64 + bytes[16u64 + k].to_u64()
+        high = high * 256u64 + bytes[20u64 + k].to_u64()
+    }
+    .Some((wide, high))
+}
+
+/// One to four numbers with dots between them, none above 65535 or with a zero in front.
+pub fn good_version(version: str) -> bool {
+    let parts = version.split(".")
+    if parts.len() > 4u64 { return false }
+    let any = false
+    for k in 0..parts.len() {
+        let n = std.num.parse_u64(parts[k]) catch { std.Malformed { .. } | std.Overflow { .. } => { return false } }
+        if n > 65535u64 || "$n" != parts[k] { return false }
+        if n > 0u64 { any = true }
+    }
+    any
+}
+
+/// What the store would refuse, in words. Empty when it's fine.
+pub fn problems(about: About, icon: Option<(u64, u64)>) -> Vec<str> {
+    let out: Vec<str> = []
+    if about.name.trim().is_empty() || about.name.len() > 75u64 { out.push("The name needs 1 to 75 letters.") }
+    if about.description.trim().is_empty() || about.description.len() > 132u64 {
+        out.push("The description in extension.json needs 1 to 132 letters. It has ${about.description.len()}.")
+    }
+    if !good_version(about.version) { out.push("The version must look like 1.0 or 0.1.2. It's `${about.version}`.") }
+    if about.matches.len() == 0u64 { out.push("extension.json doesn't say which pages it's for, in matches.") }
+    if !(icon is .Some((128u64, 128u64))) { out.push("icon.png must be a PNG of 128 by 128.") }
+    out
+}
+
+/// The sites in a list of match patterns, as people write them.
+priv fn site_names(matches: Vec<str>) -> Vec<str> {
+    let out = hosts(matches)
+    for k in 0..out.len() { out[k] = example_of(out[k]).replace("https://", "").replace("http://", "").replace("/", "") }
+    out
+}
+
+/// Answers for the store's form. They hold for anything built with this library alone, which can't
+/// send data anywhere. The person who publishes has to read them.
+pub fn answers(about: About, saves: bool, shots: u64, description: str) -> str {
+    let sites = std.text.join(site_names(about.matches), ", ")
+    let keeps = if saves { "It remembers your settings in your own browser and nowhere else." } else { "It keeps nothing after you close the tab." }
+    let why_storage = if saves { "\n**Why it needs `storage`**\n\nTo remember the reader's settings between visits, in their own browser.\n" } else { "" }
+    """
+    # ${about.name} ${about.version}, for the Chrome Web Store
+
+    Go to https://chrome.google.com/webstore/devconsole, add a new item and upload the zip next to this file. Then copy these answers. Read them first: they must be true for your extension, and they are only if you haven't added code of your own that sends or collects anything.
+
+    ## Store listing
+
+    **Description**
+
+    ${description.trim()}
+
+    **Icon:** icon.png. **Screenshots:** ${if shots == 0u64 { "none yet, and it needs at least one" } else { "$shots in store/" }}. **Category** and **language:** your choice.
+
+    ## Privacy
+
+    **Single purpose**
+
+    ${about.description}
+    $why_storage
+    **Why it needs access to $sites**
+
+    It reads the page the reader opened there to show it in a different design. It only acts on the page when the reader clicks something.
+
+    **Remote code:** No. Everything it runs is in the package.
+
+    **Data usage:** no boxes to tick, then agree to the three statements below them.
+
+    **Privacy policy:** the store wants the address of a page with one. This is enough:
+
+    > ${about.name} doesn't collect, send or sell any data. It has no server. It reads the pages you open on $sites only to show them to you in a different design. $keeps What you post or vote for there goes to that site, as it does without the extension.
+
+    ## Distribution
+
+    **Public** puts it in the store. **Unlisted** lets anyone with the link install it, which is good for a first try with friends.
+    """
+}
+
+pub fn pack(project: Project) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, zip.Error } {
+    let icon: Option<(u64, u64)> = if std.sys.Fs.exists("${project.dir}/icon.png")? { png_size(std.sys.Fs.read("${project.dir}/icon.png")?) } else { .None }
+    let wrong = problems(project.about, icon)
+    if wrong.len() > 0u64 {
+        say("Not ready yet:")
+        for k in 0..wrong.len() { say("  - ${wrong[k]}") }
+        return false
+    }
+    if !build(project, .Final)? { return false }
+
+    let store = "${project.dir}/store"
+    let ready = "$store/ready"
+    std.sys.Fs.make_dir_all(ready)?
+    let shots: u64 = 0u64
+    let files = std.sys.Fs.list(store)?
+    for k in 0..files.len() {
+        if !files[k].name.ends_with(".png") { continue }
+        let size = png_size(std.sys.Fs.read("$store/${files[k].name}")?)
+        if size is .Some((1280u64, 800u64)) | .Some((640u64, 400u64)) { shots += 1u64 }
+        else { say("store/${files[k].name} isn't 1280 by 800, so the store won't take it.") }
+    }
+    let description = if std.sys.Fs.exists("$store/description.txt")? { std.sys.Fs.read_text("$store/description.txt")? } else { project.about.description.clone() }
+
+    // Only what Chrome needs, by name, so nothing else in the folder gets published.
+    let archive = zip.Archive.new()
+    let parts = "manifest.json app.wasm style.css icon.png $PARTS".split(" ")
+    for k in 0..parts.len() { archive.put(parts[k], std.sys.Fs.read("${project.dir}/dist/${parts[k]}")?, .Deflated)? }
+    let name = "${project.package}-${project.about.version}.zip"
+    std.sys.Fs.write("$ready/$name", archive.to_bytes())?
+    std.sys.write_text("$ready/answers.md", answers(project.about, saves(project)?, shots, description))?
+
+    say("Packed ${project.about.name} ${project.about.version}:")
+    say("  $ready/$name")
+    say("  $ready/answers.md, what to write in each box of the store's form")
+    if shots == 0u64 { say("\nStill missing: a screenshot of 1280 by 800, as a PNG in store/. `npm run shots` makes one.") }
+    say("\nTo publish: https://chrome.google.com/webstore/devconsole. The first time, Google asks for a one-time fee.")
+    say("For an update, raise the version in extension.json, pack again, and upload the new zip.")
+    say("\nWithout the store: blood-ext install $ready/$name")
+    say("Put that zip in a release on GitHub, and anyone can do it with: blood-ext install OWNER/REPO")
+    true
+}

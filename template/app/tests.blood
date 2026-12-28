@@ -1,0 +1,7 @@
+namespace starter
+
+test "reads the heading, and leaves pages without one alone" {
+    let .Some(s) = start(ext.Page.of("https://example.com/", "<body><h1>Hello</h1><p>There</p></body>")) else { assert false; return }
+    assert s.heading == "Hello"
+    assert start(ext.Page.of("https://example.com/", "<body><p>There</p></body>")) is .None
+}

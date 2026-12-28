@@ -1,0 +1,52 @@
+/// The whole extension: read the page, keep what matters, draw it your way.
+namespace starter
+
+pub struct State {
+    pub page: ext.Page
+    pub heading: str
+    pub body: u64
+    pub big: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    Size
+    Original
+}
+
+/// Reads the page once. Return `None` when it isn't a page you know, and it stays as it was.
+pub fn start(move page: ext.Page) -> Option<State> {
+    let .Some(body) = page.doc.first(ext.ROOT, "body") else { return .None }
+    let heading = page.doc.text_of(body, "h1")
+    if heading.is_empty() { return .None }
+    .Some(State { heading: move heading, body, big: page.saved("big") == "yes", page: move page })
+}
+
+/// Changes the state when the reader does something. The page redraws by itself.
+pub fn on(mut s: State, move msg: Msg, _ev: web.Event, mut cmds: web.Cmds<Msg>) {
+    match msg {
+        .Size => {
+            s.big = !s.big
+            cmds.storage_set("big", if s.big { "yes" } else { "no" })
+        }
+        .Original => ext.show_original(mut cmds),
+    }
+}
+
+/// What the page looks like for a state. Styles are in style.css.
+pub fn draw(s: State, mut v: web.View<Msg>) {
+    v.div { v =>
+        v.class(if s.big { "page big" } else { "page" })
+        v.h1 { v => v.text(s.heading) }
+        let parts = s.page.doc.all(s.body, "p")
+        for k in 0..parts.len() { s.page.doc.draw(parts[k], mut v) }
+        v.button { v =>
+            v.on_click(.Size)
+            v.text(if s.big { "Smaller text" } else { "Bigger text" })
+        }
+        v.button { v =>
+            v.on_click(.Original)
+            v.text("Original page")
+        }
+    }
+}
