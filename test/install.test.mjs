@@ -103,7 +103,7 @@ describe("install", { concurrency: 4, skip: process.platform !== "linux" && "the
     assert.match((await c.typing("", "install", FROM)).said, /Nothing was installed/);
     assert.deepEqual(c.notes(), []);
     const yes = await c.typing("y", "install", FROM);
-    assert.match(yes.said, /Installed\. Close every window.*sh -s -- remove sample/s);
+    assert.match(yes.said, /Installed.*sh -s -- remove sample/s);
     assert.ok(c.notes().length > 0);
   });
 

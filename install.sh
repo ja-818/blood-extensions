@@ -171,8 +171,18 @@ Your password, to add it to the browser's own folder. It's for everyone who uses
 
   if [ -f "$work/files.pem" ]; then (umask 077; cp "$work/files.pem" "$MINE/$id_name/key.pem"); fi
   remember "$id"
-  say "
-Installed. Close every window of $names, then open it again."
+  # It only looks for new extensions when it starts, and one web app's window is enough to keep it going.
+  if pgrep -u "$(id -u)" -x 'chrome|chromium' >/dev/null 2>&1; then
+    say "
+Installed, but your browser is still open, and it only sees new extensions when it starts.
+Close all of it, web apps too, with this. Then open it again:
+
+  pkill -x 'chrome|chromium'
+"
+  else
+    say "
+Installed. Open $names and it's there."
+  fi
   say "Not there? If you ever removed it from inside the browser, remove it here too and install it again."
 }
 
