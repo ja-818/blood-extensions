@@ -5,14 +5,14 @@ priv fn sample() -> About {
 }
 
 test "the manifest carries what Chrome needs, and no more" {
-    let m = manifest(sample(), false, .Final)?
+    let m = manifest(sample(), ["Read.woff2"], .Final)?
     assert m.contains("wasm-unsafe-eval")
     assert m.contains("A \\\"b\\\"")
     assert m.contains("https://a.b/item*")
-    assert !m.contains("storage")
+    assert m.contains("Read.woff2")
     assert !m.contains("live.js")
-    assert manifest(sample(), true, .Live)?.contains("live.js")
-    assert manifest(sample(), true, .Live)?.contains("storage")
+    assert !m.contains("stamp")
+    assert manifest(sample(), [], .Live)?.contains("live.js")
 }
 
 test "resources are opened to whole sites, once each" {
@@ -50,9 +50,9 @@ test "versions the store takes" {
 }
 
 test "says what the store would refuse" {
-    assert problems(sample(), .Some((128u64, 128u64))).len() == 0u64
-    assert problems(sample(), .Some((64u64, 64u64))).len() == 1u64
-    assert problems(About { name: "", version: "x", description: "", matches: [] }, .None).len() == 5u64
+    assert problems(sample(), .Some((128u64, 128u64)), .Some((128u64, 128u64))).len() == 0u64
+    assert problems(sample(), .Some((64u64, 64u64)), .None).len() == 2u64
+    assert problems(About { name: "", version: "x", description: "", matches: [] }, .None, .None).len() == 6u64
 }
 
 test "reads a picture's size" {
@@ -62,10 +62,9 @@ test "reads a picture's size" {
 }
 
 test "the store's answers match what the extension does" {
-    let quiet = answers(sample(), false, 0u64, "Long text")
-    assert quiet.contains("It keeps nothing after you close the tab.")
-    assert !quiet.contains("`storage`")
-    assert quiet.contains("none yet")
-    assert quiet.contains("on a.b, c.d")
-    assert answers(sample(), true, 2u64, "Long text").contains("in your own browser")
+    let said = answers(sample(), 0u64, "Long text")
+    assert said.contains("in your own browser")
+    assert said.contains("none yet")
+    assert said.contains("on a.b, c.d")
+    assert answers(sample(), 2u64, "Long text").contains("2 in store/")
 }

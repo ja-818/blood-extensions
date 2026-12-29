@@ -118,7 +118,15 @@ read_manifest() {
       if (name == "" || version !~ /^[0-9]+(\.[0-9]+)*$/) bad()
       line("  \"icons\": {"); line("    \"128\": \"icon.png\""); line("  },")
       if (all[at] == "  \"permissions\": [],") at++
-      else { line("  \"permissions\": ["); line("    \"storage\""); line("  ],") }
+      else {
+        # blood-ext 0.1 had no button yet.
+        button = all[at] == "  \"action\": {"
+        if (button) {
+          line("  \"action\": {"); line("    \"default_icon\": \"icon.png\""); line("  },")
+          line("  \"background\": {"); line("    \"service_worker\": \"button.js\""); line("  },")
+        }
+        line("  \"permissions\": ["); line("    \"storage\""); line("  ],")
+      }
       line("  \"content_scripts\": ["); line("    {"); line("      \"matches\": ["); addresses("        ", 1); line("      ],")
       line("      \"css\": ["); line("        \"hide.css\""); line("      ],")
       line("      \"js\": ["); line("        \"page.js\""); line("      ],")
@@ -126,7 +134,13 @@ read_manifest() {
       line("  \"content_security_policy\": {")
       line("    \"extension_pages\": \"script-src '"'self' 'wasm-unsafe-eval'; object-src 'self'"'\""); line("  },")
       line("  \"web_accessible_resources\": ["); line("    {"); line("      \"resources\": [")
-      line("        \"engine.html\","); line("        \"blood-dom.js\","); line("        \"style.css\""); line("      ],")
+      line("        \"engine.html\","); line("        \"blood-dom.js\","); 
+      if (button) {
+        line("        \"style.css\","); line("        \"icon.png\","); font = "^        \"[A-Za-z0-9_-]+\\.woff2\",?$"
+        more = all[at] ~ /,$/; line("        \"icon-off.png\"" (more ? "," : ""))
+        while (more) { more = all[at] ~ /,$/; if (all[at++] !~ font) bad() }
+      } else line("        \"style.css\"")
+      line("      ],")
       line("      \"matches\": ["); addresses("        ", 0); line("      ]"); line("    }"); line("  ]"); line("}")
       if (at != n + 1) bad()
       gsub(/\\"/, "\"", name); gsub(/\\"/, "\"", about)

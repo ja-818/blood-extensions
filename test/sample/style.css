@@ -1,4 +1,3 @@
 :host { all: initial; display: block; }
-.page { min-height: 100vh; padding: 20px; background: #fff; color: #111; color-scheme: light; }
-.dark { background: #111; color: #eee; color-scheme: dark; }
+.page { min-height: 100vh; padding: 20px; background: light-dark(#fff, #111); color: light-dark(#111, #eee); font: 16px Test, serif; }
 .part { min-height: 400px; }

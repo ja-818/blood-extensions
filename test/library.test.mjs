@@ -19,6 +19,10 @@ const PAGE = `<body><h1>Tea &amp; more</h1>
 // 'unsafe-inline' is for the made-up page's own script. WebAssembly stays forbidden.
 const headers = { "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self'; frame-src 'self'" };
 const sample = (t, { pages, ...options } = {}) => open(DIST, { headers, after: (close) => t.after(close), ...options, pages: { [URL_]: PAGE, ...pages } });
+const [LIGHT, DARK] = ["rgb(255, 255, 255)", "rgb(17, 17, 17)"];
+const back = (page) => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
+const turned = (page, to) => page.waitForFunction((to) => document.documentElement.dataset.ext === to, to);
+const original = (b) => b.page.evaluate(() => getComputedStyle(document.body).display !== "none" && !document.querySelector("ext-ui"));
 const top = (locator) => locator.evaluate((el) => Math.abs(Math.round(el.getBoundingClientRect().top)));
 
 // Each test has a browser of its own, so they can share the wait.
@@ -59,16 +63,97 @@ describe("the library", { concurrency: 4 }, () => {
     assert.deepEqual(Object.fromEntries(new URLSearchParams(sent)), { key: "abc", text: "Two lines & a sign\r\nwith = in it" });
   });
 
-  test("saves things, and knows the system's dark mode", async (t) => {
-    const b = await sample(t, { dark: true });
+  test("saves things, and brings its fonts", async (t) => {
+    const b = await sample(t);
     await b.visit(URL_);
-    assert.equal(await b.ui(".page.dark").count(), 1);
-    assert.equal(await b.page.evaluate(() => document.documentElement.style.colorScheme), "dark");
-    await b.ui("#theme").click();
-    await b.ui(".page:not(.dark)").waitFor();
+    assert.equal(await b.page.evaluate(() => {
+      const text = document.createElement("canvas").getContext("2d");
+      text.font = "20px Test";
+      return Math.round(text.measureText("four").width);
+    }), 80); // Every letter of the font is as wide as it's tall.
+    await b.ui("#fold").click();
+    await b.ui(".part").first().waitFor({ state: "detached" });
     await b.page.reload();
     await b.settled();
-    assert.equal(await b.ui(".page.dark").count(), 0);
+    assert.equal(await b.ui(".part").count(), 0);
+  });
+
+  test("the theme is the system's until the reader picks one, for every page at once", async (t) => {
+    const b = await sample(t, { dark: true });
+    await b.visit(URL_);
+    assert.equal(await back(b.page), DARK);
+    await b.page.emulateMedia({ colorScheme: "light" });
+    await b.page.waitForFunction((light) => getComputedStyle(document.documentElement).backgroundColor === light, LIGHT);
+
+    const other = await b.page.context().newPage();
+    await other.goto(URL_);
+    await other.waitForFunction(() => document.documentElement.dataset.ext === "on");
+    await b.ui("#theme").click();
+    for (const page of [b.page, other]) {
+      await page.waitForFunction((dark) => getComputedStyle(document.documentElement).backgroundColor === dark, DARK);
+      assert.equal(await page.locator("ext-ui .page").evaluate((el) => getComputedStyle(el).backgroundColor), DARK);
+    }
+
+    // The next page is dark from its first moment.
+    await b.page.addInitScript(() => {
+      window.backs = [];
+      const look = () => { backs.push(getComputedStyle(document.documentElement).backgroundColor); requestAnimationFrame(look); };
+      requestAnimationFrame(look);
+    });
+    await b.page.reload();
+    await b.settled();
+    assert.deepEqual(await b.page.evaluate(() => [...new Set(window.backs)]), [DARK]);
+    assert.equal(await b.page.locator("ext-ui").getAttribute("data-theme"), "dark");
+  });
+
+  test("the icon in the corner switches to the original and back, without loading the page again", async (t) => {
+    const b = await sample(t);
+    await b.visit(URL_);
+    await b.page.evaluate(() => { window.alive = true; });
+    const corner = b.page.locator("ext-switch button");
+    const place = () => corner.evaluate((el) => {
+      const { top, right } = el.getBoundingClientRect();
+      return [top, document.documentElement.clientWidth - right];
+    });
+    assert.deepEqual(await place(), [10, 12]);
+    assert.equal(await corner.getAttribute("title"), "Show the original page");
+    await corner.click();
+    await turned(b.page, "off");
+    assert.ok(await original(b));
+    assert.equal(await back(b.page), "rgba(0, 0, 0, 0)");
+    assert.equal(await corner.getAttribute("title"), "Turn Sample on");
+    assert.match(await corner.locator("img").getAttribute("src"), /icon-off\.png$/);
+    assert.deepEqual(await place(), [10, 12]);
+    await b.page.setViewportSize({ width: 500, height: 800 }); // Out of the way of the site's own bar.
+    assert.deepEqual(await place(), [754, 12]);
+    await b.page.setViewportSize({ width: 1200, height: 800 });
+
+    await b.page.reload(); // Off stays off.
+    await turned(b.page, "off");
+    await b.page.evaluate(() => { window.alive = true; });
+    await corner.click();
+    await turned(b.page, "on");
+    assert.equal(await b.ui(".part").count(), 8);
+    await b.ui("#fold").click();
+    await b.ui(".part").first().waitFor({ state: "detached" });
+    assert.ok(await b.page.evaluate(() => window.alive));
+  });
+
+  test("the button in the browser switches every page", async (t) => {
+    const b = await sample(t);
+    await b.visit(URL_);
+    const other = await b.page.context().newPage();
+    await other.goto(URL_);
+    const [worker] = b.page.context().serviceWorkers();
+    const press = () => worker.evaluate(() => chrome.action.onClicked.dispatch({}));
+    const title = () => worker.evaluate(() => chrome.action.getTitle({}));
+    await turned(other, "on");
+    await press();
+    for (const page of [b.page, other]) await turned(page, "off");
+    assert.equal(await title(), "Sample is off. Click to turn it on.");
+    await press();
+    for (const page of [b.page, other]) await turned(page, "on");
+    assert.equal(await title(), "Sample is on. Click for the original page.");
   });
 
   test("goes to #links, the next part, and back to where you were", async (t) => {
@@ -96,31 +181,33 @@ describe("the library", { concurrency: 4 }, () => {
     await b.visit(URL_);
     await b.page.evaluate(() => { window.alive = true; });
     await b.ui("#theme").click();
-    await b.ui(".page.dark").waitFor();
+    await b.page.waitForFunction((dark) => getComputedStyle(document.documentElement).backgroundColor === dark, DARK);
     await b.ui("#p0 a").click();
     await b.page.waitForURL(link);
     await b.page.goBack({ waitUntil: "commit" });
     await b.page.waitForFunction(() => window.alive);
-    assert.equal(await b.ui(".page.dark").count(), 1);
+    assert.equal(await back(b.page), DARK);
     await b.ui("#fold").click();
     await b.ui(".part").first().waitFor({ state: "detached" });
-    assert.equal(await b.ui(".page.dark").count(), 1);
+    assert.equal(await back(b.page), DARK);
   });
 
   test("the original comes back when asked, on pages it doesn't know, and when Blood breaks", async (t) => {
     const other = "https://example.com/other";
-    const shown = (b) => b.page.evaluate(() => getComputedStyle(document.body).display !== "none" && !document.querySelector("ext-ui"));
     const b = await sample(t, { pages: { [other]: "<body><p>No heading</p></body>" } });
     await b.visit(URL_);
     await b.ui("#original").click();
-    await b.page.waitForFunction(() => document.documentElement.dataset.ext === "off");
-    assert.ok(await shown(b));
+    await turned(b.page, "off");
+    assert.ok(await original(b));
+    await b.page.locator("ext-switch button").click();
+    await turned(b.page, "on");
     assert.equal(await b.visit(other), "off");
-    assert.ok(await shown(b));
+    assert.ok(await original(b));
+    assert.ok(!(await b.page.locator("ext-switch button").isVisible()));
 
     const broken = await sample(t, { change: (dir) => writeFileSync(join(dir, "app.wasm"), "not wasm") });
     assert.equal(await broken.visit(URL_), "off");
-    assert.ok(await shown(broken));
+    assert.ok(await original(broken));
     assert.ok(broken.said.some((line) => line.includes("showing the original page")));
   });
 

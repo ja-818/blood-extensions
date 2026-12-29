@@ -94,15 +94,17 @@ pub fn on(mut s: State, move msg: Msg, ev: web.Event, mut cmds: web.Cmds<Msg>)  
 pub fn draw(s: State, mut v: web.View<Msg>)                                     // what it looks like now
 ```
 
-Plus `extension.json` (its name and which sites it's for) and `style.css`.
+Plus `extension.json` (its name and which sites it's for), `style.css`, two icons, and fonts if you want them.
 
 ## What it takes care of
 
 - **Sites that forbid WebAssembly.** Hacker News is one, and Blood can't run inside their pages. So Blood runs in a small hidden frame of the extension, and only its drawing instructions reach the page.
 - **Never a blank page.** If your code fails, takes too long to start, or says it doesn't know this page, the original comes back.
+- **One switch.** Your extension's button in the browser turns it on and off, and so does its icon in the corner of the page. Every open page follows, without loading again.
+- **Light, dark, or the system's.** Write your colors once with CSS's `light-dark()`, and `ext.set_theme` changes every open page.
 - **It stays a real page.** Scrolling, find, text selection, `#links` and the back button work as usual. Your styles and the site's don't touch.
 - **Text from the page is safe to show.** Only formatting and safe links come through.
-- **It asks for little.** The only permission is `storage`, and only if you save something.
+- **It asks for little.** The only permission is `storage`, to remember whether it's on, the theme and what you save.
 - **Installing is honest.** `blood-ext install` only takes extensions packed by `blood-ext`, and it reads what they can do from the file itself. It shows you their sites and asks.
 
 ## Limits

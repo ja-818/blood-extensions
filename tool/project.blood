@@ -29,7 +29,7 @@ pub enum Kind {
 }
 
 /// Blood's code, and what the library adds to run it in a page.
-pub const PARTS: str = "engine.html engine.js page.js hide.css blood-dom.js"
+pub const PARTS: str = "engine.html engine.js page.js button.js hide.css blood-dom.js"
 
 pub fn open_project(place: str) -> Project needs { std.sys.Fs } fails { NoProject, std.sys.IoError, std.Malformed, std.json.Bad } {
     let at = std.sys.Fs.resolve(place) catch { std.sys.IoError { .. } => { fail NoProject { place: place.clone() } } }
@@ -56,13 +56,15 @@ pub fn package_name(manifest: str) -> str {
     manifest[from..to].clone()
 }
 
-/// Chrome's manifest, so nobody has to know the parts that matter. `saves` asks for the permission
-/// to remember settings, which the store wants to see only when it's used.
-pub fn manifest(about: About, saves: bool, kind: Kind) -> str fails { std.json.Bad } {
+/// Chrome's manifest, so nobody has to know the parts that matter. The only permission is to remember
+/// things: whether it's on, the theme, and what the extension saves. install.sh takes exactly this.
+pub fn manifest(about: About, fonts: Vec<str>, kind: Kind) -> str fails { std.json.Bad } {
     let matches = std.json.encode(about.matches)
     let live = kind == .Live
     let scripts = if live { "[\"page.js\", \"live.js\"]" } else { "[\"page.js\"]" }
-    let files = if live { "[\"engine.html\", \"blood-dom.js\", \"style.css\", \"stamp\"]" } else { "[\"engine.html\", \"blood-dom.js\", \"style.css\"]" }
+    let files = "engine.html blood-dom.js style.css icon.png icon-off.png".split(" ")
+    for k in 0..fonts.len() { files.push(fonts[k].clone()) }
+    if live { files.push("stamp") }
     std.json.format_pretty("""
         {
           "manifest_version": 3,
@@ -70,10 +72,12 @@ pub fn manifest(about: About, saves: bool, kind: Kind) -> str fails { std.json.B
           "version": ${std.json.encode(about.version)},
           "description": ${std.json.encode(about.description)},
           "icons": { "128": "icon.png" },
-          "permissions": ${if saves { "[\"storage\"]" } else { "[]" }},
+          "action": { "default_icon": "icon.png" },
+          "background": { "service_worker": "button.js" },
+          "permissions": ["storage"],
           "content_scripts": [{ "matches": $matches, "css": ["hide.css"], "js": $scripts, "run_at": "document_start" }],
           "content_security_policy": { "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" },
-          "web_accessible_resources": [{ "resources": $files, "matches": ${std.json.encode(hosts(about.matches))} }]
+          "web_accessible_resources": [{ "resources": ${std.json.encode(files)}, "matches": ${std.json.encode(hosts(about.matches))} }]
         }
         """)?
 }
@@ -94,26 +98,34 @@ pub fn copy(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.write(to, std.sys.Fs.read(from)?)?
 }
 
-/// Whether the extension remembers anything between visits.
-pub fn saves(project: Project) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+/// The fonts next to `style.css`, such as `Atkinson.woff2` and `Atkinson-italic.woff2`.
+pub fn fonts(project: Project) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
     let files = std.sys.Fs.list(project.dir)?
     for k in 0..files.len() {
-        if !files[k].name.ends_with(".blood") { continue }
-        if std.sys.Fs.read_text("${project.dir}/${files[k].name}")?.contains("storage_set") { return true }
+        if files[k].name.ends_with(".woff2") { out.push(files[k].name.clone()) }
     }
-    false
+    out.sort()
+    out
+}
+
+/// What the extension brings itself: its look, and its icon when it's on and when it's off.
+pub fn own_files(project: Project) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = fonts(project)?
+    for name in ["style.css", "icon.png", "icon-off.png"] { out.push(name.clone()) }
+    out
 }
 
 /// Makes `dist/`.
-pub fn build(project: Project, kind: Kind) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+pub fn build(project: Project, kind: Kind) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
     let out = "${project.dir}/dist"
     std.sys.Fs.make_dir_all(out)?
     if !std.sys.Fs.exists("${project.root}/package.lock")? && !blood(project.root, ["pkg", "lock"]) { return false }
     if !blood(project.root, ["build", "${project.package}.root", "-o", "$out/app.wasm", "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "--opt", "z"]) { return false }
     let parts = PARTS.split(" ")
     for k in 0..parts.len() { copy("${project.root}/ext/js/${parts[k]}", "$out/${parts[k]}")? }
-    copy("${project.dir}/style.css", "$out/style.css")?
-    copy("${project.dir}/icon.png", "$out/icon.png")?
+    let own = own_files(project)?
+    for k in 0..own.len() { copy("${project.dir}/${own[k]}", "$out/${own[k]}")? }
     if kind == .Live {
         copy("${project.root}/ext/js/live.js", "$out/live.js")?
     } else {
@@ -121,6 +133,6 @@ pub fn build(project: Project, kind: Kind) -> bool needs { std.sys.Fs, std.sys.P
             if std.sys.Fs.exists("$out/$extra")? { std.sys.Fs.remove("$out/$extra")? }
         }
     }
-    std.sys.write_text("$out/manifest.json", manifest(project.about, saves(project)?, kind)?)?
+    std.sys.write_text("$out/manifest.json", manifest(project.about, fonts(project)?, kind)?)?
     true
 }

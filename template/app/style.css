@@ -1,4 +1,5 @@
+/* light-dark() has the light color first, and follows the reader's theme by itself. */
 :host { all: initial; display: block; }
-.page { max-width: 640px; margin: 0 auto; padding: 48px 20px; font: 17px/1.6 system-ui, sans-serif; color: #1d1d20; }
+.page { box-sizing: border-box; min-height: 100vh; padding: 48px max(20px, 50vw - 320px); background: light-dark(#fff, #18181b); color: light-dark(#1d1d20, #e8e8ea); font: 17px/1.6 system-ui, sans-serif; }
 .big { font-size: 22px; }
-button { margin: 16px 12px 0 0; padding: 8px 16px; border: 0; border-radius: 99px; background: #1d1d20; color: #fff; font: inherit; font-size: 15px; cursor: pointer; }
+button { margin: 16px 12px 0 0; padding: 8px 16px; border: 0; border-radius: 99px; background: light-dark(#1d1d20, #e8e8ea); color: light-dark(#fff, #18181b); font: inherit; font-size: 15px; cursor: pointer; }

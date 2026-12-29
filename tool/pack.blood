@@ -27,7 +27,7 @@ pub fn good_version(version: str) -> bool {
 }
 
 /// What the store would refuse, in words. Empty when it's fine.
-pub fn problems(about: About, icon: Option<(u64, u64)>) -> Vec<str> {
+pub fn problems(about: About, icon: Option<(u64, u64)>, icon_off: Option<(u64, u64)>) -> Vec<str> {
     let out: Vec<str> = []
     if about.name.trim().is_empty() || about.name.len() > 75u64 { out.push("The name needs 1 to 75 letters.") }
     if about.description.trim().is_empty() || about.description.len() > 132u64 {
@@ -36,6 +36,7 @@ pub fn problems(about: About, icon: Option<(u64, u64)>) -> Vec<str> {
     if !good_version(about.version) { out.push("The version must look like 1.0 or 0.1.2. It's `${about.version}`.") }
     if about.matches.len() == 0u64 { out.push("extension.json doesn't say which pages it's for, in matches.") }
     if !(icon is .Some((128u64, 128u64))) { out.push("icon.png must be a PNG of 128 by 128.") }
+    if !(icon_off is .Some((128u64, 128u64))) { out.push("icon-off.png, for when it's off, must be a PNG of 128 by 128.") }
     out
 }
 
@@ -48,10 +49,8 @@ priv fn site_names(matches: Vec<str>) -> Vec<str> {
 
 /// Answers for the store's form. They hold for anything built with this library alone, which can't
 /// send data anywhere. The person who publishes has to read them.
-pub fn answers(about: About, saves: bool, shots: u64, description: str) -> str {
+pub fn answers(about: About, shots: u64, description: str) -> str {
     let sites = std.text.join(site_names(about.matches), ", ")
-    let keeps = if saves { "It remembers your settings in your own browser and nowhere else." } else { "It keeps nothing after you close the tab." }
-    let why_storage = if saves { "\n**Why it needs `storage`**\n\nTo remember the reader's settings between visits, in their own browser.\n" } else { "" }
     """
     # ${about.name} ${about.version}, for the Chrome Web Store
 
@@ -70,7 +69,11 @@ pub fn answers(about: About, saves: bool, shots: u64, description: str) -> str {
     **Single purpose**
 
     ${about.description}
-    $why_storage
+
+    **Why it needs `storage`**
+
+    To remember, in the reader's own browser, whether it's on and the settings they chose.
+
     **Why it needs access to $sites**
 
     It reads the page the reader opened there to show it in a different design. It only acts on the page when the reader clicks something.
@@ -81,7 +84,7 @@ pub fn answers(about: About, saves: bool, shots: u64, description: str) -> str {
 
     **Privacy policy:** the store wants the address of a page with one. This is enough:
 
-    > ${about.name} doesn't collect, send or sell any data. It has no server. It reads the pages you open on $sites only to show them to you in a different design. $keeps What you post or vote for there goes to that site, as it does without the extension.
+    > ${about.name} doesn't collect, send or sell any data. It has no server. It reads the pages you open on $sites only to show them to you in a different design. It remembers whether it's on, and your settings, in your own browser and nowhere else. What you post or vote for there goes to that site, as it does without the extension.
 
     ## Distribution
 
@@ -89,9 +92,12 @@ pub fn answers(about: About, saves: bool, shots: u64, description: str) -> str {
     """
 }
 
+priv fn size_of(path: str) -> Option<(u64, u64)> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? { png_size(std.sys.Fs.read(path)?) } else { .None }
+}
+
 pub fn pack(project: Project) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, zip.Error } {
-    let icon: Option<(u64, u64)> = if std.sys.Fs.exists("${project.dir}/icon.png")? { png_size(std.sys.Fs.read("${project.dir}/icon.png")?) } else { .None }
-    let wrong = problems(project.about, icon)
+    let wrong = problems(project.about, size_of("${project.dir}/icon.png")?, size_of("${project.dir}/icon-off.png")?)
     if wrong.len() > 0u64 {
         say("Not ready yet:")
         for k in 0..wrong.len() { say("  - ${wrong[k]}") }
@@ -114,11 +120,13 @@ pub fn pack(project: Project) -> bool needs { std.sys.Fs, std.sys.Process, std.s
 
     // Only what Chrome needs, by name, so nothing else in the folder gets published.
     let archive = zip.Archive.new()
-    let parts = "manifest.json app.wasm style.css icon.png $PARTS".split(" ")
+    let parts = "manifest.json app.wasm $PARTS".split(" ")
+    let own = own_files(project)?
+    for k in 0..own.len() { parts.push(own[k].clone()) }
     for k in 0..parts.len() { archive.put(parts[k], std.sys.Fs.read("${project.dir}/dist/${parts[k]}")?, .Deflated)? }
     let name = "${project.package}-${project.about.version}.zip"
     std.sys.Fs.write("$ready/$name", archive.to_bytes())?
-    std.sys.write_text("$ready/answers.md", answers(project.about, saves(project)?, shots, description))?
+    std.sys.write_text("$ready/answers.md", answers(project.about, shots, description))?
 
     say("Packed ${project.about.name} ${project.about.version}:")
     say("  $ready/$name")

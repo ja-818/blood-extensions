@@ -11,7 +11,6 @@ pub struct State {
 @derive(Copy, Eq, Show)
 pub enum Msg {
     Size
-    Original
 }
 
 /// Reads the page once. Return `None` when it isn't a page you know, and it stays as it was.
@@ -29,7 +28,6 @@ pub fn on(mut s: State, move msg: Msg, _ev: web.Event, mut cmds: web.Cmds<Msg>) 
             s.big = !s.big
             cmds.storage_set("big", if s.big { "yes" } else { "no" })
         }
-        .Original => ext.show_original(mut cmds),
     }
 }
 
@@ -43,10 +41,6 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
         v.button { v =>
             v.on_click(.Size)
             v.text(if s.big { "Smaller text" } else { "Bigger text" })
-        }
-        v.button { v =>
-            v.on_click(.Original)
-            v.text("Original page")
         }
     }
 }

@@ -2,7 +2,7 @@
 
 `template/AGENTS.md` is the guide for building an extension. This is about the library itself.
 
-- `ext/` is the library: `doc.blood` reads the page, `draw.blood` shows pieces of it, `act.blood` acts on the original, `host.blood` runs the extension, and `js/` is all the JavaScript there is.
+- `ext/` is the library: `doc.blood` reads the page, `draw.blood` shows pieces of it, `act.blood` acts on the original, `host.blood` runs the extension, and `js/` is all the JavaScript there is. `page.js` runs in the page, `engine.js` in the hidden frame with Blood, and `button.js` behind the browser's button.
 - `tool/` is `blood-ext`. `template/` is what `blood-ext new` copies, with `starter` turned into the name, plus `ext/` (with its license) and `test/open.mjs`.
 - `install.sh` is `blood-ext install` and `remove`, and what people without Blood run with `curl`. Plain `sh`, so it works with dash and busybox. It only takes the exact manifest `tool/project.blood` writes: change both together.
 - `test/sample` is an extension that uses everything the library has, for the browser tests.

@@ -52,7 +52,7 @@ priv fn last_change(project: Project) -> i64 needs { std.sys.Fs } {
     newest + count
 }
 
-pub fn run(move project: Project) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+pub fn run(move project: Project) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, std.json.Bad } {
     let seen = last_change(project)
     let count: u64 = 1u64
     std.sys.Fs.make_dir_all("${project.dir}/dist")?
