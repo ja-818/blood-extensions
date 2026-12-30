@@ -8,6 +8,8 @@ while [ -L "$me" ]; do
 done
 home=$(cd "$(dirname "$me")" && pwd)
 case ${1:-} in install | remove) BLOOD_EXT_HOME="$home" exec sh "$home/install.sh" "$@" ;; esac
+# With another Blood installed, get the one the project asks for instead of stopping.
+export BLOOD_TOOLCHAIN_AUTO="${BLOOD_TOOLCHAIN_AUTO:-1}"
 tool="$home/.build/blood-ext"
 if [ ! -x "$tool" ] || [ -n "$(find "$home/tool" -newer "$tool" -name '*.blood')" ]; then
   echo "Getting blood-ext ready, once..." >&2
